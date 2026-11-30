@@ -2,6 +2,14 @@
 
 Carpeta `custom` de oh-my-zsh: plugins, `zshrc` y temas. Se sincroniza entre máquinas por git.
 
+## Instalación en una máquina nueva
+
+Pasos completos en [README.md](README.md) (sección Quick Setup). Lo que toca a Claude y a seguridad:
+1. Hook global de secretos: `ln -sfn ~/.oh-my-zsh/custom/git-hooks ~/.git-hooks && git config --global core.hooksPath ~/.git-hooks`.
+2. Statusline: `claude-status-register` y reiniciar Claude Code.
+3. Credenciales de MCP: scripts `headersHelper` en `~/.claude/scripts/` de esa máquina (ver abajo).
+4. ws (opcional, repo aparte): enlazarlo en `plugins/ws`; se activa solo si existe.
+
 ## Este repo es PÚBLICO
 
 Nada de tokens, URLs internas de empresas o clientes, ni nombres de clientes en código, comentarios

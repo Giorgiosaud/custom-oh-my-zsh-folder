@@ -31,7 +31,25 @@ Portable, secure Zsh configuration for easy Mac setup with optimized performance
    put-secret "github_token" "your_github_token"
    ```
 
-6. **Reload shell**
+6. **Enable the global secret-scanning git hook** (runs on every commit of every repo)
+   ```bash
+   ln -sfn ~/.oh-my-zsh/custom/git-hooks ~/.git-hooks
+   git config --global core.hooksPath ~/.git-hooks
+   ```
+   If this machine already had a `~/.git-hooks`, compare it with `git-hooks/` before replacing it.
+
+7. **Claude Code**
+   - Statusline: `claude-status-register` (see below), then restart Claude Code.
+   - MCP credentials are **per machine**, never in this repo or in `envs`: resolve them with a
+     `headersHelper` script in `~/.claude/scripts/` (Keychain or 1Password). See [CLAUDE.md](CLAUDE.md).
+
+8. **(Optional) ws panel** — lives in its own repo; the plugin enables itself only when linked:
+   ```bash
+   ln -s <path-to-ws-repo> ~/.oh-my-zsh/custom/plugins/ws
+   ws profiles && ws hooks --apply
+   ```
+
+9. **Reload shell**
    ```bash
    exec zsh
    ```
@@ -98,9 +116,10 @@ custom/
 │   ├── aliases/              # Shell aliases
 │   ├── apple-secret/         # Keychain secret management
 │   ├── async-loader/         # Async plugin loading
-│   ├── claude-status/        # Claude API latency monitor
+│   ├── claude-status/        # Claude API latency monitor + statusline
 │   │   ├── latency-common.sh           # Shared cache reader
 │   │   ├── latency-sampler.sh          # HTTP ping (run by launchd)
+│   │   ├── sessions.py                 # Other Claude sessions that need you
 │   │   ├── statusline.sh               # Claude Code statusline
 │   │   └── com.giorgiosaud.claude.latency.plist  # launchd template
 │   ├── docker-utils/         # Docker shortcuts
@@ -109,16 +128,20 @@ custom/
 │   ├── lazy-version-managers/ # fnm, rbenv, pyenv
 │   ├── paths/                # PATH management
 │   ├── smart-npm/            # npm/pnpm/yarn detection
+│   ├── ws -> (local link)    # Optional ws panel, own repo (git-ignored)
 │   ├── vim-config/           # Centralized vim config
 │   │   ├── vimrc                       # The vim configuration
 │   │   └── vim-config.plugin.zsh       # Auto-symlink setup
 │   ├── zsh-autosuggestions/  # (lazy-loaded)
 │   ├── zsh-syntax-highlighting/  # (lazy-loaded)
 │   └── zsh-vi-mode/          # Vi keybindings
+├── git-hooks/
+│   └── pre-commit            # Global secret scan (core.hooksPath)
 ├── themes/                   # Powerlevel10k theme
 ├── p10k-custom.zsh          # p10k overrides (version-controlled)
 ├── zshrc                    # Main configuration
 ├── minimal-zshrc-template.txt  # Template for ~/.zshrc
+├── CLAUDE.md                # Rules for Claude sessions (public repo, secrets)
 ├── DEFINITIONS.md           # Complete reference
 ├── SECURITY.md              # Security best practices
 └── FUTURE_IMPROVEMENTS.md   # Optimization opportunities
@@ -133,6 +156,13 @@ get-secret "github_token"                       # retrieve
 ```
 
 See `SECURITY.md` and `plugins/apple-secret/README.md` for details.
+
+- **Nothing secret is exported at shell start** (`envs`, `zshrc`, plugins): it would reach every
+  process, Claude sessions included. Read secrets inside the function that uses them.
+- **Client and MCP credentials** live in that machine's Claude config (`headersHelper`), not here.
+- **Global pre-commit hook** (`git-hooks/pre-commit`) blocks likely secrets in staged lines of any
+  repo. False positive: append `# secret-ok` to the line. It does **not** catch internal URLs or
+  client names — this repo is public, review the diff before pushing.
 
 ## Maintenance
 
@@ -160,4 +190,6 @@ time zsh -i -c exit
 - **Vim plugins missing**: Run `vim +PlugInstall +qa`
 - **Icons not rendering**: Use a Nerd Font (MesloLGS NF recommended)
 - **Secret not working**: Run `get-secret "github_token"` to test keychain
+- **Commit blocked by the secret scan**: real secret → remove it; false positive → append `# secret-ok`
+- **"plugin 'ws' not found"**: not possible anymore (ws enables itself only when linked); if seen, pull latest
 - **Need details**: See `DEFINITIONS.md` for complete reference

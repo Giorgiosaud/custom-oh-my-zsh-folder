@@ -18,7 +18,6 @@ export SONAR=$SONAR_HOME/bin
 export PATH=$SONAR:$PATH
 plugins=(
 	envs
-	ws
 	paths
 	git
 	reset-intelij
@@ -35,6 +34,8 @@ plugins=(
 	claude-status
 	vim-config
 )
+# ws (panel de proyectos y agentes) vive en su propio repo: se activa solo si está enlazado
+[[ -e $ZSH/custom/plugins/ws ]] && plugins+=(ws)
 
 source $ZSH/oh-my-zsh.sh
 
