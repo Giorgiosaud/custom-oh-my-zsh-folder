@@ -126,6 +126,19 @@ if claude_latency_read; then
   fi
 fi
 
+# RAM libre (kern.memorystatus_level) coloreada por el nivel de presión de macOS
+# (kern.memorystatus_vm_pressure_level: 1 normal, 2 aviso, 4 crítico). ~8 ms.
+_mem_free=$(sysctl -n kern.memorystatus_level 2>/dev/null)
+if [ -n "$_mem_free" ]; then
+  case "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)" in
+    2) _mc=221 ;;
+    4) _mc=203 ;;
+    *) _mc=114 ;;
+  esac
+  next_stat
+  printf "%bram %b%s%% libre%b" "$(fg $C_LABEL)" "$(fg $_mc)" "$_mem_free" "$(rst)"
+fi
+
 # PR
 if [ -n "$pr_number" ]; then
   case "$pr_state" in
