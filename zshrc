@@ -18,6 +18,7 @@ export SONAR=$SONAR_HOME/bin
 export PATH=$SONAR:$PATH
 plugins=(
 	envs
+	ws
 	paths
 	git
 	reset-intelij

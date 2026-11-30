@@ -1,1 +1,3 @@
 plugins/secrets/secrets.plugin.zsh
+# enlace local al repo de ws (~/Projects/clients/modyo/tooling/ws)
+plugins/ws
