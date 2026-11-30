@@ -118,7 +118,7 @@ def main():
         if trabadas:
             partes.append(f"\033[0;31m{len(trabadas)} trabada{'s' if len(trabadas)>1 else ''}\033[0m")
         stale = " \033[2m(dato viejo)\033[0m" if age is not None and age > 60 else ""
-        print(" \033[2m·\033[0m ".join(partes) + stale)
+        print(" | \033[2m\033[0m " + " \033[2m·\033[0m ".join(partes) + stale)
         return 0
 
     if "--json" in args:

@@ -24,10 +24,11 @@ The baseline is the median of samples taken at the same hour (+/-1) and weekday 
 
 ## Sessions and RAM stats
 
-Two stats at the end of the line, after `api`:
+Two-line layout; RAM and sessions close the second line:
 
 ```
- my-repo | main | Opus | ctx 31% : 5h 12% @16:00 : api 255ms : ram 46% libre : 1 esperando · 3 trabadas
+giorgiosaud@host  ~
+  Opus |  [████░░░░░░] 40% |  [█░░░░░░░░░] 12% (refill 23:00) |  217ms |  RAM 48% libre |  1 esperando · 3 trabadas
 ```
 
 **ram** is the system's free memory (`kern.memorystatus_level`), colored by macOS memory pressure

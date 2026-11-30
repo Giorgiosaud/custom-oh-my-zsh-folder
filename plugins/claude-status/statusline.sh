@@ -1,163 +1,105 @@
 #!/usr/bin/env bash
-# Claude Code statusline — single-line compact layout.
-# ASCII separators and labels only: powerline / Nerd Font glyphs make iTerm2
-# miscount widths. Colors are tuned for dark themes (no "dim": on a dark
-# background it turns greys nearly invisible).
-
-# Numbers come as "42.6"; a locale with a decimal comma would reject them
-# (LC_ALL, not LC_NUMERIC: a user-set LC_ALL would override the latter). Output
-# is ASCII and day names stay English.
-export LC_ALL=C
+# Claude Code statusline — Nerd Font icons, progress bars, latency indicator
 
 source "$(dirname "$0")/latency-common.sh"
 
-# ── Input: one jq call, fields split on the unit separator (\x1f) ────────────
-# (not tabs: read collapses consecutive whitespace delimiters, which would
-# shift every field after an empty one).
-IFS=$'\x1f' read -r cwd model pr_number pr_state used_pct five_pct five_resets_at week_pct week_resets_at session_id < <(
-  jq -r '[
-      (.workspace.current_dir // .cwd // ""),
-      (.model.display_name // ""),
-      (.pr.number // ""),
-      (.pr.review_state // ""),
-      (.context_window.used_percentage // ""),
-      (.rate_limits.five_hour.used_percentage // ""),
-      (.rate_limits.five_hour.resets_at // ""),
-      (.rate_limits.seven_day.used_percentage // ""),
-      (.rate_limits.seven_day.resets_at // ""),
-      (.session_id // "")
-    ] | map(tostring) | join("\u001f")'
-)
+input=$(cat)
 
-short_cwd=$(basename "$cwd")
-[ -z "$short_cwd" ] && short_cwd="/"
+cwd=$(echo "$input"    | jq -r '.workspace.current_dir // .cwd // ""')
+model=$(echo "$input"  | jq -r '.model.display_name // ""')
+used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
+five_pct=$(echo "$input"      | jq -r '.rate_limits.five_hour.used_percentage // empty')
+five_resets=$(echo "$input"  | jq -r '.rate_limits.five_hour.resets_at // empty')
 
-# ── Git: branch and dirty flag from a single status call ─────────────────────
+user=$(whoami)
+host=$(hostname -s)
+
+home="$HOME"
+short_cwd="${cwd/#$home/~}"
+
 git_branch=""
-git_dirty=""
-if status=$(git -C "$cwd" --no-optional-locks status --porcelain=v2 --branch 2>/dev/null); then
-  git_branch=$(sed -n 's/^# branch\.head //p' <<<"$status")
-  if [ "$git_branch" = "(detached)" ]; then
-    git_branch=$(sed -n 's/^# branch\.oid \(.\{7\}\).*/\1/p' <<<"$status")
-  fi
-  grep -qv '^#' <<<"$status" && git_dirty="*"
+if git -C "$cwd" rev-parse --git-dir > /dev/null 2>&1; then
+  git_branch=$(git -C "$cwd" symbolic-ref --short HEAD 2>/dev/null \
+    || git -C "$cwd" rev-parse --short HEAD 2>/dev/null)
 fi
 
-# ── Palette (256 colors, readable on dark backgrounds) ───────────────────────
-C_PATH=252     # light grey
-C_GIT=114      # soft green
-C_DIRTY=215    # orange
-C_MODEL=146    # muted lavender
-C_SEP=243      # separators
-C_MUTED=246    # reset times, PR state
-C_LABEL=250    # "ctx", "5h", "7d", "api"
-
-fg()  { printf "\033[38;5;%sm" "$1"; }
-rst() { printf "\033[0m"; }
-
-# Usage color: green -> yellow -> orange -> red
-usage_color() {
+make_bar() {
   local pct=$1
-  if   [ "$pct" -lt 50 ]; then printf "114"
-  elif [ "$pct" -lt 75 ]; then printf "221"
-  elif [ "$pct" -lt 90 ]; then printf "208"
-  else                          printf "203"
-  fi
+  local filled=$(( pct * 10 / 100 ))
+  local empty=$(( 10 - filled ))
+  local bar="" i
+  for (( i=0; i<filled; i++ )); do bar="${bar}█"; done
+  for (( i=0; i<empty;  i++ )); do bar="${bar}░"; done
+  printf "%s" "$bar"
 }
 
-sep()      { printf "%b | %b" "$(fg $C_SEP)" "$(rst)"; }
-stat_sep() { printf "%b : %b" "$(fg $C_SEP)" "$(rst)"; }
-
-# ── Segments ─────────────────────────────────────────────────────────────────
-printf "%b %s%b" "$(fg $C_PATH)" "$short_cwd" "$(rst)"
-
-if [ -n "$git_branch" ]; then
-  sep
-  printf "%b%s%b" "$(fg $C_GIT)" "$git_branch" "$(rst)"
-  [ -n "$git_dirty" ] && printf "%b%s%b" "$(fg $C_DIRTY)" "$git_dirty" "$(rst)"
+ctx_segment=""
+if [ -n "$used_pct" ]; then
+  used_int=$(printf "%.0f" "$used_pct")
+  bar=$(make_bar "$used_int")
+  ctx_segment=" |  [${bar}] ${used_int}%"
 fi
 
-if [ -n "$model" ]; then
-  sep
-  printf "%b%s%b" "$(fg $C_MODEL)" "${model#claude-}" "$(rst)"
+rate_segment=""
+if [ -n "$five_pct" ]; then
+  five_int=$(printf "%.0f" "$five_pct")
+  bar=$(make_bar "$five_int")
+  refill_str=""
+  if [ -n "$five_resets" ]; then
+    refill_time=$(date -r "$five_resets" "+%H:%M" 2>/dev/null \
+      || date -d "@$five_resets" "+%H:%M" 2>/dev/null)
+    [ -n "$refill_time" ] && refill_str=" (refill ${refill_time})"
+  fi
+  rate_segment=" |  [${bar}] ${five_int}%${refill_str}"
 fi
 
-# ── Stats: context, rate limits, latency, PR ─────────────────────────────────
-has_stat=0
-next_stat() {
-  if [ "$has_stat" -eq 1 ]; then stat_sep; else sep; fi
-  has_stat=1
-}
-
-# pct_stat <label> <percentage> <reset epoch> <date format>
-pct_stat() {
-  local label=$1 pct=$2 resets_at=$3 fmt=$4 int color reset=""
-  int=$(printf "%.0f" "$pct" 2>/dev/null) || return
-  color=$(usage_color "$int")
-  if [ -n "$resets_at" ]; then
-    reset=$(date -r "${resets_at%.*}" +"$fmt" 2>/dev/null)
-  fi
-  next_stat
-  [ -n "$label" ] && printf "%b%s " "$(fg $C_LABEL)" "$label"
-  printf "%b%s%%%b" "$(fg "$color")" "$int" "$(rst)"
-  [ -n "$reset" ] && printf " %b@%s%b" "$(fg $C_MUTED)" "$reset" "$(rst)"
-}
-
-[ -n "$used_pct" ]  && pct_stat "ctx" "$used_pct"  ""                ""
-[ -n "$five_pct" ]  && pct_stat "5h"  "$five_pct"  "$five_resets_at" "%H:%M"
-[ -n "$week_pct" ]  && pct_stat "7d"  "$week_pct"  "$week_resets_at" "%a %H:%M"
-
-# Latency (see latency-common.sh). "api !" in red: the sampler keeps failing or
-# stopped; check ~/.claude/latency-sampler.log.
+latency_segment=""
 if claude_latency_read; then
   case "$CLAUDE_LATENCY_LEVEL" in
-    normal) _lc=114 ;;
-    warn)   _lc=221 ;;
-    peak)   _lc=203 ;;
-    *)      _lc=$C_MUTED ;;
+    normal)      _lcolor="\033[0;32m" ;;   # green
+    warn)        _lcolor="\033[0;33m" ;;   # yellow
+    peak)        _lcolor="\033[0;31m" ;;   # red
+    unavailable) _lcolor="\033[0;90m" ;;   # grey
+    *)           _lcolor="\033[0m"    ;;
   esac
-  next_stat
-  printf "%bapi " "$(fg $C_LABEL)"
-  if [ "$CLAUDE_LATENCY_LEVEL" = "error" ]; then
-    printf "%b!%b" "$(fg 196)" "$(rst)"
-  elif [ -n "$CLAUDE_LATENCY_MS" ] && [ "$CLAUDE_LATENCY_MS" != "null" ]; then
-    printf "%b%sms%b" "$(fg $_lc)" "$CLAUDE_LATENCY_MS" "$(rst)"
+  if [ -n "$CLAUDE_LATENCY_MS" ] && [ "$CLAUDE_LATENCY_MS" != "null" ]; then
+    latency_segment=" | ${_lcolor}${CLAUDE_LATENCY_ICON} ${CLAUDE_LATENCY_MS}ms\033[0m"
   else
-    printf "%b?%b" "$(fg $_lc)" "$(rst)"
+    latency_segment=" | ${_lcolor}${CLAUDE_LATENCY_ICON}\033[0m"
   fi
 fi
 
-# RAM libre (kern.memorystatus_level) coloreada por el nivel de presión de macOS
-# (kern.memorystatus_vm_pressure_level: 1 normal, 2 aviso, 4 crítico). ~8 ms.
+# Memoria del sistema: % libre (kern.memorystatus_level) y nivel de presión (1 normal, 2 aviso, 4 crítico)
+mem_segment=""
 _mem_free=$(sysctl -n kern.memorystatus_level 2>/dev/null)
 if [ -n "$_mem_free" ]; then
   case "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)" in
-    2) _mc=221 ;;
-    4) _mc=203 ;;
-    *) _mc=114 ;;
+    2) _mcolor="\033[0;33m" ;;   # aviso
+    4) _mcolor="\033[0;31m" ;;   # crítico
+    *) _mcolor="\033[0;32m" ;;   # normal
   esac
-  next_stat
-  printf "%bram %b%s%% libre%b" "$(fg $C_LABEL)" "$(fg $_mc)" "$_mem_free" "$(rst)"
+  mem_segment=" | ${_mcolor} RAM ${_mem_free}% libre\033[0m"
 fi
 
-# Otras sesiones de Claude que te necesitan (sessions.py, caché de 10 s); vacío si no hay ninguna
-_sess=$(CC_SESSION_ID="$session_id" python3 "$(dirname "$0")/sessions.py" --brief 2>/dev/null)
-if [ -n "$_sess" ]; then
-  next_stat
-  printf "%s" "$_sess"
+sessions_segment=""
+_sess_script="$(dirname "$0")/sessions.py"
+if [ -f "$_sess_script" ]; then
+  _sess_id=$(echo "$input" | jq -r '.session_id // empty')
+  sessions_segment=$(CC_SESSION_ID="$_sess_id" python3 "$_sess_script" --brief 2>/dev/null) || sessions_segment=""
 fi
 
-# PR
-if [ -n "$pr_number" ]; then
-  case "$pr_state" in
-    approved)          _pc=114 ;;
-    changes_requested) _pc=203 ;;
-    draft)             _pc=$C_MUTED ;;
-    *)                 _pc=111 ;;
-  esac
-  next_stat
-  printf "%bPR #%s%b" "$(fg $_pc)" "$pr_number" "$(rst)"
-  [ -n "$pr_state" ] && printf " %b%s%b" "$(fg $C_MUTED)" "${pr_state//_/ }" "$(rst)"
+printf "\033[1;36m%s@%s\033[0m" "$user" "$host"
+printf " \033[0;33m %s\033[0m" "$short_cwd"
+
+if [ -n "$git_branch" ]; then
+  printf " \033[0;32m %s\033[0m" "$git_branch"
 fi
 
-printf "\033[0m\n"
+printf "\n"
+
+if [ -n "$model" ]; then
+  printf " \033[2m %s\033[0m" "$model"
+fi
+
+printf "%s%s%b%b%b\n" "$ctx_segment" "$rate_segment" "$latency_segment" "$mem_segment" "$sessions_segment"
+
