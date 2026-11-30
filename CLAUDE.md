@@ -31,6 +31,17 @@ o mensajes de commit. Revisar el diff completo antes de cada push.
 - **Variables de un proyecto con `.env`:** el `.env` guarda referencias `op://` y se corre con
   `modyo-run <comando>` (`op run` las resuelve solo para ese proceso).
 
+## Hook global de secretos (git)
+
+`git-hooks/pre-commit` revisa **cada commit de todos los repos** (lo haga uno o Claude): solo las líneas
+agregadas, sin dependencias. Bloquea asignaciones literales de claves (`password`, `token`, `secret`,
+`api_key`…), `${VAR:default}` con secretos, credenciales en base64, llaves privadas y llaves de AWS.
+
+- Falso positivo: agregar `# secret-ok` al final de la línea. `--no-verify` salta todos los hooks.
+- Instalación en una máquina nueva:
+  `ln -sfn ~/.oh-my-zsh/custom/git-hooks ~/.git-hooks && git config --global core.hooksPath ~/.git-hooks`
+- **No detecta** URLs internas ni nombres de clientes: eso sigue siendo revisión manual del diff.
+
 ## Otros
 
 - `plugins/ws` es un enlace local al repo de ws: está en `.gitignore`.

@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+#
+# Global secret-scanning pre-commit hook — zero external dependencies (git + grep only).
+#
+# Installed via:  git config --global core.hooksPath ~/.git-hooks
+# Scans ONLY staged added lines. Blocks the commit if a likely secret is found.
+#
+# Bypass (use consciously):
+#   - Add a trailing comment "# secret-ok" on the offending line, OR
+#   - git commit --no-verify   (skips ALL hooks)
+#
+# Rule matching uses bash's builtin =~ (same POSIX ERE engine grep -E compiles
+# against) instead of piping every line to grep. The old form cost two forks per
+# rule per added line — a 6k-line commit spent minutes spawning ~30k processes.
+# Builtin matching makes it constant-time in process count.
+#
+set -uo pipefail
+
+RED=$'\033[1;31m'; YEL=$'\033[1;33m'; DIM=$'\033[2m'; NC=$'\033[0m'
+
+# --- pattern definitions ------------------------------------------------------
+# Left boundary (^|[^A-Za-z0-9_]) so identifier SUFFIXES don't match: "accessToken =" or
+# "getAuthToken =" are variables ending in Token, not a key named token.
+SENSITIVE_KEY='(^|[^A-Za-z0-9])(password|passwd|pwd|secret|token|apikey|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|contrasena|clave|auth[_-]?pass)'
+
+# Sensitive key = literal value (not an ${ENV} ref, not empty, not <placeholder>)
+RULE_A="${SENSITIVE_KEY}[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[^\$<>}[:space:]\"'#]"
+
+# Code-expression values are NOT literals: method calls "x = getToken()", constructors
+# "x = new Foo()", or bare identifier references ending a Java statement "x = OTHER_VAR;".
+# YAML "password: hunter2" has no parens/semicolon, so real config secrets still match.
+EXPR_VALUE='[:=][[:space:]]*(new[[:space:]]|[A-Za-z_$][A-Za-z0-9_$.]*\(|[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*[;,)])'
+# ${VAR...:default} where VAR name implies a secret and a non-empty default is present
+RULE_B='\$\{[A-Za-z_]*(PASSWORD|SECRET|TOKEN|PASS|PWD|KEY)[A-Za-z_]*:[^}[:space:]]+\}'
+# user/login/email keys assigned a base64-looking value (>=16 chars) => encoded credential
+RULE_C="(user|usuario|correo|login|username)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[A-Za-z0-9+/]{16,}={0,2}([[:space:]]|\$|[\"'])"
+# private key blocks
+RULE_KEY='BEGIN [A-Z ]*PRIVATE KEY'
+# AWS access key id
+RULE_AWS='AKIA[0-9A-Z]{16}'
+
+redact() {
+  # keep first 3 visible chars of any value after :/=, redact the rest
+  sed -E 's/([:=][[:space:]]*["'"'"']?[^[:space:]"'"'"']{0,3})[^[:space:]"'"'"']*/\1***REDACTED***/g'
+}
+
+violations=0
+current_file=""
+
+# --unified=0 so we only see added lines, no context; --no-color for clean parse
+while IFS= read -r line; do
+  case "$line" in
+    "+++ b/"*) current_file="${line#+++ b/}"; continue ;;
+    "+"*) : ;;                # an added line — fall through
+    *) continue ;;
+  esac
+
+  content="${line#+}"
+  trimmed="${content#"${content%%[![:space:]]*}"}"   # left-trim
+
+  # skip comment lines and explicit allow marker
+  case "$trimmed" in
+    "#"*|"//"*|"*"*) continue ;;
+  esac
+  # secret-ok = explicit allow; arn:aws: = Secrets Manager/SSM ARN reference (a pointer, not a secret value)
+  case "$content" in *"secret-ok"*|*"arn:aws:"*) continue ;; esac
+
+  # RULE_A and RULE_C were `grep -i` (case-insensitive); the rest were `grep`
+  # (case-sensitive). nocasematch is toggled around only the former two so
+  # RULE_B/RULE_KEY/RULE_AWS keep rejecting lowercase lookalikes.
+  a_match=0; c_match=0
+  shopt -s nocasematch
+  [[ $content =~ $RULE_A ]] && a_match=1
+  [[ $content =~ $RULE_C ]] && c_match=1
+  shopt -u nocasematch
+
+  hit=""
+  if   [ "$a_match" -eq 1 ] && [[ ! $content =~ $EXPR_VALUE ]]; then hit="literal secret assignment"
+  elif [[ $content =~ $RULE_B ]]; then hit="secret as \${ENV:default}"
+  elif [ "$c_match" -eq 1 ]; then hit="base64-encoded credential"
+  elif [[ $content =~ $RULE_KEY ]]; then hit="private key block"
+  elif [[ $content =~ $RULE_AWS ]]; then hit="AWS access key id"
+  fi
+
+  if [ -n "$hit" ]; then
+    if [ "$violations" -eq 0 ]; then
+      printf '%s\n' "${RED}✖ pre-commit: posible secreto en cambios staged${NC}" >&2
+    fi
+    violations=$((violations+1))
+    printf '  %s%s%s  — %s\n' "$YEL" "$current_file" "$NC" "$hit" >&2
+    printf '    %s%s%s\n' "$DIM" "$(printf '%s' "$trimmed" | redact)" "$NC" >&2
+  fi
+done < <(git diff --cached --no-color --unified=0 --diff-filter=ACM)
+
+if [ "$violations" -gt 0 ]; then
+  printf '\n%s%d hallazgo(s).%s Commit BLOQUEADO.\n' "$RED" "$violations" "$NC" >&2
+  printf '  • Falso positivo? agrega %s# secret-ok%s al final de la línea.\n' "$YEL" "$NC" >&2
+  printf '  • Bypass total: %sgit commit --no-verify%s (úsalo con conciencia).\n' "$YEL" "$NC" >&2
+  printf '  • Lo correcto: mover el valor a una env var %s\${VAR}%s sin default con el secreto.\n' "$YEL" "$NC" >&2
+  exit 1
+fi
+
+# --- chain repo-local hook (global core.hooksPath would otherwise bypass it) ---
+gitdir="$(git rev-parse --git-dir 2>/dev/null)" || exit 0
+local_hook="$gitdir/hooks/pre-commit"
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+if [ -x "$local_hook" ] && [ "$(cd "$(dirname "$local_hook")" && pwd)/$(basename "$local_hook")" != "$self" ]; then
+  exec "$local_hook" "$@"
+fi
+exit 0
