@@ -14,7 +14,7 @@ source "$(dirname "$0")/latency-common.sh"
 # ── Input: one jq call, fields split on the unit separator (\x1f) ────────────
 # (not tabs: read collapses consecutive whitespace delimiters, which would
 # shift every field after an empty one).
-IFS=$'\x1f' read -r cwd model pr_number pr_state used_pct five_pct five_resets_at week_pct week_resets_at < <(
+IFS=$'\x1f' read -r cwd model pr_number pr_state used_pct five_pct five_resets_at week_pct week_resets_at session_id < <(
   jq -r '[
       (.workspace.current_dir // .cwd // ""),
       (.model.display_name // ""),
@@ -24,7 +24,8 @@ IFS=$'\x1f' read -r cwd model pr_number pr_state used_pct five_pct five_resets_a
       (.rate_limits.five_hour.used_percentage // ""),
       (.rate_limits.five_hour.resets_at // ""),
       (.rate_limits.seven_day.used_percentage // ""),
-      (.rate_limits.seven_day.resets_at // "")
+      (.rate_limits.seven_day.resets_at // ""),
+      (.session_id // "")
     ] | map(tostring) | join("\u001f")'
 )
 
@@ -137,6 +138,13 @@ if [ -n "$_mem_free" ]; then
   esac
   next_stat
   printf "%bram %b%s%% libre%b" "$(fg $C_LABEL)" "$(fg $_mc)" "$_mem_free" "$(rst)"
+fi
+
+# Otras sesiones de Claude que te necesitan (sessions.py, caché de 10 s); vacío si no hay ninguna
+_sess=$(CC_SESSION_ID="$session_id" python3 "$(dirname "$0")/sessions.py" --brief 2>/dev/null)
+if [ -n "$_sess" ]; then
+  next_stat
+  printf "%s" "$_sess"
 fi
 
 # PR

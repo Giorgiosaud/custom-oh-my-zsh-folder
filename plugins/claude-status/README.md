@@ -22,6 +22,44 @@ The baseline is the median of samples taken at the same hour (+/-1) and weekday 
 
 ---
 
+## Sessions and RAM stats
+
+Two stats at the end of the line, after `api`:
+
+```
+ my-repo | main | Opus | ctx 31% : 5h 12% @16:00 : api 255ms : ram 46% libre : 1 esperando · 3 trabadas
+```
+
+**ram** is the system's free memory (`kern.memorystatus_level`), colored by macOS memory pressure
+(`kern.memorystatus_vm_pressure_level`): green normal, yellow warning, red critical. Pressure, not
+the percentage, drives the color: macOS uses "free" RAM as cache, so a low number alone is not a
+problem. Two `sysctl` reads, ~8 ms.
+
+**Sessions** shows how many other Claude Code sessions need you. Silent when there is nothing to
+attend — no stat at all, not a zero.
+
+| Word | State | How to resolve |
+|------|-------|----------------|
+| esperando | interactive session with a dialog open (usually a permission prompt) | go to that terminal |
+| trabada | background session stopped on a decision | `claude attach <id>` |
+
+Detail on demand: `python3 sessions.py` prints a table with the resolving command per session.
+The `sesiones` skill in `~/.claude/skills/` wraps it.
+
+**Source** is `claude agents --json`. Interactive rows carry `status` and `waitingFor`; background
+rows carry `state`. They are different field names for the same idea, and one session can appear
+as both rows — the script dedups by `sessionId`, preferring the interactive one.
+
+**Cache**: a single shared file in `$TMPDIR`, 10s TTL, atomic write, stale served on failure. The
+call costs ~0.3s and every session renders its own statusline, so an uncached probe would be a
+constant drip. Written in Python rather than jq only because macOS ships no `timeout(1)` and the
+fetch needs a hard 2s cut.
+
+**It will not catch** a session that went idle after a permission was *denied* — that state is
+indistinguishable from an ordinary idle session in `claude agents --json`.
+
+---
+
 ## Installation
 
 ### 1. Enable the plugin
