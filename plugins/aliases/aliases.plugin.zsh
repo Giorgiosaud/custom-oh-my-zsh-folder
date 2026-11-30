@@ -5,3 +5,4 @@
 source ${0:A:h}/git.zsh
 source ${0:A:h}/system.zsh
 source ${0:A:h}/functions.zsh
+source ${0:A:h}/modyo.zsh
