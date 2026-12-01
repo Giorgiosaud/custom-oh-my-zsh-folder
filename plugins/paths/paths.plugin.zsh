@@ -17,7 +17,7 @@ if [[ -d /opt/homebrew/bin ]]; then
 fi
 
 # Local bins del usuario
-_has_dir ~/.local/bin && export PATH="~/.local/bin:$PATH"
+_has_dir ~/.local/bin && export PATH="$HOME/.local/bin:$PATH"
 
 
 # 3. Runtimes y Version Managers
